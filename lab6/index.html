@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <title>Lab 6 - wyszukiwarka BM25</title>
+  <style>
+    body { font-family: sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+    input, select, button { font-size: 1rem; padding: .4rem; }
+    li { margin: .8rem 0; }
+    .meta { color: #666; font-size: .9rem; }
+    .info { color: #a00; }
+  </style>
+</head>
+<body>
+  <h1>Lab 6 - wyszukiwarka BM25</h1>
+
+  <form id="form">
+    <input id="q" value="procesor laptopów" size="30">
+    <select id="category">
+      <option value="">Wszystkie działy</option>
+      <option>Tech</option>
+      <option>Sport</option>
+      <option>Biznes</option>
+      <option>Kultura</option>
+      <option>Środowisko</option>
+    </select>
+    <button>Szukaj</button>
+  </form>
+
+  <p id="info" class="info"></p>
+  <ol id="results"></ol>
+
+  <script>
+    const form = document.getElementById("form");
+    const info = document.getElementById("info");
+    const list = document.getElementById("results");
+
+    // Te same zasady co tokenize() w search_engine.py (bez stop words)
+    function tokens(text) {
+      return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+    }
+
+    // Wstawia tekst do elementu i owija trafione slowa w <mark>.
+    // Tworzymy wezly DOM (textContent), nie innerHTML:
+    // tekst z API nigdy nie jest traktowany jak kod HTML.
+    function highlight(element, text, terms) {
+      const parts = text.split(/([\p{L}\p{N}]+)/u);
+
+      for (const part of parts) {
+        if (terms.includes(part.toLowerCase())) {
+          const mark = document.createElement("mark");
+          mark.textContent = part;
+          element.appendChild(mark);
+        } else {
+          element.appendChild(document.createTextNode(part));
+        }
+      }
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      info.textContent = "";
+      list.textContent = "";
+
+      const q = document.getElementById("q").value;
+      const category = document.getElementById("category").value;
+
+      const params = new URLSearchParams({ q: q, top_k: 10 });
+      if (category) params.set("category", category);
+
+      const response = await fetch("/api/search?" + params);
+      const data = await response.json();
+
+      if (!response.ok) {
+        info.textContent = "Błąd " + response.status + ": " + data.error;
+        return;
+      }
+
+      if (data.count === 0) {
+        info.textContent = "Brak wyników.";
+      }
+
+      // Podpowiedz dla literowki - nie podmieniamy zapytania po cichu
+      for (const [bad, good] of Object.entries(data.suggestions)) {
+        info.textContent += " Nie ma słowa „" + bad + "”. Czy chodziło o „" + good + "”?";
+      }
+
+      const terms = tokens(q);
+
+      for (const result of data.results) {
+        const item = document.createElement("li");
+
+        const title = document.createElement("strong");
+        highlight(title, result.title, terms);
+
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        meta.textContent = result.category + " · id " + result.id + " · BM25 " + result.score;
+
+        const snippet = document.createElement("div");
+        highlight(snippet, result.snippet, terms);
+
+        item.append(title, meta, snippet);
+        list.appendChild(item);
+      }
+    });
+  </script>
+</body>
+</html>
