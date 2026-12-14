@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lab 10 - zintegrowany system</title>
+  <style>
+    body { font-family: sans-serif; max-width: 820px; margin: 2rem auto; padding: 0 1rem; }
+    section { border: 1px solid #ccc; border-radius: 6px; padding: 1rem; margin: 1rem 0; }
+    h2 { margin-top: 0; font-size: 1.1rem; }
+    small { color: #666; }
+    input, select, button, textarea { font-size: 1rem; padding: .4rem; }
+    textarea { width: 100%; box-sizing: border-box; }
+    .out { margin-top: .8rem; }
+    .error { color: #a00; }
+  </style>
+</head>
+<body>
+  <h1>Lab 10 - zintegrowany system</h1>
+  <p>Cztery moduły za jednym API. <span id="health">Sprawdzam serwer...</span></p>
+
+  <section>
+    <h2>Film podobny do filmu <small>Lab 2 / TF-IDF</small></h2>
+    <form id="content-form">
+      <select id="title"></select>
+      <button>Poleć</button>
+    </form>
+    <div class="out" id="content-out">Czeka na zapytanie.</div>
+  </section>
+
+  <section>
+    <h2>Film dla użytkownika <small>Lab 3 / oceny</small></h2>
+    <form id="user-form">
+      <select id="user"></select>
+      <button>Poleć</button>
+    </form>
+    <div class="out" id="user-out">Czeka na zapytanie.</div>
+  </section>
+
+  <section>
+    <h2>Artykuł z archiwum <small>Lab 6 / BM25</small></h2>
+    <form id="search-form">
+      <input id="q" value="wynik" size="24">
+      <select id="category">
+        <option value="">Wszystkie działy</option>
+      </select>
+      <button>Szukaj</button>
+    </form>
+    <div class="out" id="search-out">Czeka na zapytanie.</div>
+  </section>
+
+  <section>
+    <h2>Opinia klienta <small>Lab 8 / klasyfikacja</small></h2>
+    <form id="feedback-form">
+      <textarea id="text" rows="2">Produkt działa szybko i stabilnie.</textarea>
+      <button>Oznacz</button>
+    </form>
+    <div class="out" id="feedback-out">Czeka na zapytanie.</div>
+  </section>
+
+  <script>
+    // Wysyla zadanie i zwraca {ok, status, data}
+    async function call(url, options) {
+      const response = await fetch(url, options);
+      const data = await response.json();
+      return { ok: response.ok, status: response.status, data: data };
+    }
+
+    // Wypisuje liste wynikow albo komunikat bledu.
+    // Tekst wstawiamy przez textContent - dane z API nie sa kodem HTML.
+    function show(out, result, lines) {
+      out.textContent = "";
+      out.className = "out";
+
+      if (!result.ok) {
+        out.className = "out error";
+        out.textContent = "Błąd " + result.status + ": " + result.data.error;
+        return;
+      }
+
+      if (lines.length === 0) {
+        out.textContent = "Brak wyników.";
+        return;
+      }
+
+      const list = document.createElement("ol");
+      for (const line of lines) {
+        const item = document.createElement("li");
+        item.textContent = line;
+        list.appendChild(item);
+      }
+      out.appendChild(list);
+    }
+
+    function fill(select, values) {
+      for (const value of values) {
+        const option = document.createElement("option");
+        option.textContent = value;
+        select.appendChild(option);
+      }
+    }
+
+    // Start: stan serwera i katalog (tytuly, uzytkownicy, dzialy)
+    async function start() {
+      const health = await call("/api/health");
+      document.getElementById("health").textContent =
+        "Serwer: " + health.data.status + " · filmy: " + health.data.movies +
+        " · użytkownicy: " + health.data.users + " · artykuły: " + health.data.articles;
+
+      const catalog = await call("/api/catalog");
+      fill(document.getElementById("title"), catalog.data.movies);
+      fill(document.getElementById("user"), catalog.data.users);
+      fill(document.getElementById("category"), catalog.data.categories);
+    }
+    start();
+
+    // Lab 2
+    document.getElementById("content-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const params = new URLSearchParams({ title: document.getElementById("title").value, top_n: 3 });
+      const result = await call("/api/recommend/content?" + params);
+      const lines = result.ok
+        ? result.data.results.map(r => r.title + " (" + r.genres + ") · podobieństwo " + r.score)
+        : [];
+      show(document.getElementById("content-out"), result, lines);
+    });
+
+    // Lab 3
+    document.getElementById("user-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const params = new URLSearchParams({ user: document.getElementById("user").value, top_n: 3 });
+      const result = await call("/api/recommend/collaborative?" + params);
+      const lines = result.ok
+        ? result.data.results.map(r => r.title + " · przewidywana ocena " + r.predicted +
+            " · bo ocenili: " + r.because.map(b => b.user).join(", "))
+        : [];
+      show(document.getElementById("user-out"), result, lines);
+    });
+
+    // Lab 6 (+ wlasna zmiana: filtr dzialu)
+    document.getElementById("search-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const params = new URLSearchParams({ q: document.getElementById("q").value, top_n: 5 });
+      const category = document.getElementById("category").value;
+      if (category) params.set("category", category);
+
+      const result = await call("/api/search?" + params);
+      const lines = result.ok
+        ? result.data.results.map(r => r.title + " [" + r.category + "] · BM25 " + r.score)
+        : [];
+      show(document.getElementById("search-out"), result, lines);
+    });
+
+    // Lab 8
+    document.getElementById("feedback-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const result = await call("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: document.getElementById("text").value }),
+      });
+      const lines = result.ok
+        ? ["etykieta: " + result.data.label + " · oszacowanie: " + result.data.probability_estimate]
+        : [];
+      show(document.getElementById("feedback-out"), result, lines);
+    });
+  </script>
+</body>
+</html>
